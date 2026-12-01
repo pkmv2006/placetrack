@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import {
   Plus,
   ArrowUp,
@@ -28,6 +28,7 @@ const PENDING_STATUSES = ['Not Scheduled'];
 
 export default function Interviews() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const {
     applications,
     addInterviewRound,
@@ -57,7 +58,7 @@ export default function Interviews() {
     [applications, selectedAppId]
   );
 
-  const rounds = selectedApp?.rounds || [];
+  const rounds = useMemo(() => selectedApp?.rounds || [], [selectedApp]);
 
   const groupedRounds = useMemo(() => {
     const upcoming = [];
@@ -250,7 +251,7 @@ export default function Interviews() {
         title="No applications to track interviews for"
         description="Add an application in My Applications first, then build its custom interview timeline here."
         actionLabel="Go to My Applications"
-        onAction={() => (window.location.href = '/applications')}
+        onAction={() => navigate('/applications')}
       />
     );
   }

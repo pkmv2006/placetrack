@@ -128,7 +128,7 @@ export default function Dashboard() {
         (app) =>
           app.deadline &&
           !['Offer', 'Rejected', 'Withdrawn'].includes(app.status) &&
-          new Date(app.deadline) >= today
+          new Date(`${app.deadline}T23:59:59`) >= today
       )
       .sort((a, b) => new Date(a.deadline) - new Date(b.deadline))
       .slice(0, 5);

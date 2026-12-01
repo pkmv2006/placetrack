@@ -12,7 +12,7 @@ import {
 import { usePlaceTrack } from '../context/PlaceTrackContext';
 import { useToast } from '../context/ToastContext';
 import { PREP_CATEGORIES } from '../data/constants';
-import { formatDate } from '../utils/helpers';
+import { formatDate, toDateInputValue } from '../utils/helpers';
 import EmptyState from '../components/common/EmptyState';
 
 const PRIORITY_BADGE = {
@@ -47,13 +47,13 @@ export default function Preparation() {
     category: PREP_CATEGORIES[0],
     topic: '',
     durationMinutes: 60,
-    date: new Date().toISOString().slice(0, 10),
+    date: toDateInputValue(new Date()),
     notes: '',
   });
 
   const [mockForm, setMockForm] = useState({
     title: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: toDateInputValue(new Date()),
     score: 80,
     maxScore: 100,
     interviewer: '',
@@ -67,7 +67,7 @@ export default function Preparation() {
     const completed = prepTopics.filter((t) => t.completed).length;
     const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = toDateInputValue(new Date());
     const todayMinutes = studySessions
       .filter((s) => s.date === todayStr)
       .reduce((sum, s) => sum + (Number(s.durationMinutes) || 0), 0);

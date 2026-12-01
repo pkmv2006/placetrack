@@ -77,7 +77,9 @@ export default function Resumes() {
     const ok = await downloadResume(resume);
     if (!ok) {
       addToast(
-        'This is a sample demo entry without a binary file. Upload your own PDF to test downloads.',
+        resume.isSample
+          ? 'This is a sample demo entry without a binary file. Upload your own PDF to test downloads.'
+          : 'Binary file not found in browser IndexedDB (JSON backups only store metadata). Re-upload the file to download.',
         'info'
       );
     }

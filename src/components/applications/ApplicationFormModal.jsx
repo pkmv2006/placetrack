@@ -5,7 +5,7 @@ import {
   APPLICATION_STATUSES,
   WORK_MODES,
 } from '../../data/constants';
-import { isValidUrl } from '../../utils/helpers';
+import { isValidUrl, toDateInputValue } from '../../utils/helpers';
 
 const INITIAL_FORM = {
   companyName: '',
@@ -45,7 +45,7 @@ export default function ApplicationFormModal({
       } else {
         setForm({
           ...INITIAL_FORM,
-          applicationDate: new Date().toISOString().slice(0, 10),
+          applicationDate: toDateInputValue(new Date()),
           resumeId: resumes[0]?.id || '',
           resumeVersion: resumes[0] ? `${resumes[0].name} (${resumes[0].version})` : '',
         });

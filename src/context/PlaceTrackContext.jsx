@@ -288,6 +288,9 @@ export function PlaceTrackProvider({ children }) {
       // Ignore if IndexedDB entry does not exist
     }
     setResumes((prev) => prev.filter((r) => r.id !== id));
+    setApplications((prev) =>
+      prev.map((app) => (app.resumeId === id ? { ...app, resumeId: '' } : app))
+    );
   }, []);
 
   // Export / Import / Sample Data Management
@@ -314,14 +317,15 @@ export function PlaceTrackProvider({ children }) {
     if (!source || typeof source !== 'object' || !Array.isArray(source.applications)) {
       throw new Error('Invalid PlaceTrack backup file format.');
     }
-    if (source.profile) setProfile(source.profile);
-    if (source.settings) setSettings(source.settings);
-    setApplications(source.applications || []);
-    setEvents(source.events || []);
-    setPrepTopics(source.prepTopics || []);
-    setStudySessions(source.studySessions || []);
-    setMockInterviews(source.mockInterviews || []);
-    setResumes(source.resumes || []);
+    const ensureArray = (val) => (Array.isArray(val) ? val : []);
+    if (source.profile && typeof source.profile === 'object') setProfile(source.profile);
+    if (source.settings && typeof source.settings === 'object') setSettings(source.settings);
+    setApplications(source.applications);
+    setEvents(ensureArray(source.events));
+    setPrepTopics(ensureArray(source.prepTopics));
+    setStudySessions(ensureArray(source.studySessions));
+    setMockInterviews(ensureArray(source.mockInterviews));
+    setResumes(ensureArray(source.resumes));
   }, []);
 
   const clearSampleData = useCallback(() => {
@@ -389,8 +393,8 @@ export function PlaceTrackProvider({ children }) {
           app.deadline &&
           !['Offer', 'Rejected', 'Withdrawn'].includes(app.status)
         ) {
-          const dt = new Date(app.deadline);
-          if (dt >= now && dt <= inSevenDays) {
+          const dt = new Date(`${app.deadline}T23:59:59`);
+          if (!Number.isNaN(dt.getTime()) && dt >= now && dt <= inSevenDays) {
             items.push({
               id: `notif_dl_${app.id}`,
               kind: 'deadline',

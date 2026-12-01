@@ -14,6 +14,7 @@ import {
   GraduationCap,
 } from 'lucide-react';
 import { usePlaceTrack } from '../context/PlaceTrackContext';
+import { DEFAULT_PROFILE } from '../data/sampleData';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getCompanyInitials, isValidUrl } from '../utils/helpers';
@@ -453,6 +454,7 @@ export default function Settings() {
         onConfirm={async () => {
           if (confirmAction === 'reset') {
             await resetToSampleData();
+            setForm({ ...DEFAULT_PROFILE, skills: DEFAULT_PROFILE.skills || [] });
             addToast('Demo data restored.', 'success');
           } else {
             await clearAllData();
