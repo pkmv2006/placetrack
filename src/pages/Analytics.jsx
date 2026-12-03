@@ -16,107 +16,67 @@ import {
 } from 'recharts';
 import { usePlaceTrack } from '../context/PlaceTrackContext';
 import { useTheme } from '../context/ThemeContext';
-import { APPLICATION_STATUSES, STATUS_CONFIG } from '../data/constants';
-import { getMonthLabel, parseSalaryValue } from '../utils/helpers';
+import {
+  computeAnalyticsMetrics,
+  computeMonthlyActivity,
+  computeStatusDistribution,
+} from '../utils/analyticsSelectors';
 import StatCard from '../components/dashboard/StatCard';
 import EmptyState from '../components/common/EmptyState';
+import CloudFallbackBanner from '../components/common/CloudFallbackBanner';
+import CloudLoadingState from '../components/common/CloudLoadingState';
 
 export default function Analytics() {
-  const { applications } = usePlaceTrack();
+  const {
+    applications,
+    applicationsLoading,
+    applicationsSource,
+    applicationsError,
+    refreshCloudData,
+  } = usePlaceTrack();
   const { isDark } = useTheme();
+  const isLoading = applicationsLoading || applicationsSource === 'switching';
 
-  const metrics = useMemo(() => {
-    const total = applications.length;
-    if (total === 0) {
-      return {
-        total: 0,
-        interviewConversionRate: 0,
-        offerConversionRate: 0,
-        avgRoundsPerApp: '0.0',
-        offers: [],
-      };
-    }
+  const metrics = useMemo(() => computeAnalyticsMetrics(applications), [applications]);
+  const timelineData = useMemo(() => computeMonthlyActivity(applications), [applications]);
+  const statusData = useMemo(() => computeStatusDistribution(applications), [applications]);
+  const companyData = metrics.companyData;
+  const offerSalaryData = metrics.offerSalaryData;
 
-    const reachedInterview = applications.filter(
-      (a) =>
-        ['Interview', 'Offer'].includes(a.status) ||
-        (a.rounds &&
-          a.rounds.some((r) => ['Scheduled', 'Completed', 'Passed', 'Failed'].includes(r.status)))
-    ).length;
-
-    const offers = applications.filter((a) => a.status === 'Offer');
-    const totalRounds = applications.reduce((sum, a) => sum + (a.rounds?.length || 0), 0);
-
-    return {
-      total,
-      interviewConversionRate: Math.round((reachedInterview / total) * 100),
-      offerConversionRate: Math.round((offers.length / total) * 100),
-      avgRoundsPerApp: (totalRounds / total).toFixed(1),
-      offers,
-    };
-  }, [applications]);
-
-  const timelineData = useMemo(() => {
-    const map = new Map();
-    const sorted = [...applications]
-      .filter((a) => a.applicationDate)
-      .sort((a, b) => new Date(a.applicationDate) - new Date(b.applicationDate));
-
-    let cumulative = 0;
-    sorted.forEach((app) => {
-      const label = getMonthLabel(app.applicationDate);
-      cumulative += 1;
-      const existing = map.get(label) || { month: label, monthly: 0, cumulative: 0 };
-      existing.monthly += 1;
-      existing.cumulative = cumulative;
-      map.set(label, existing);
-    });
-
-    return Array.from(map.values());
-  }, [applications]);
-
-  const statusData = useMemo(() => {
-    const counts = {};
-    applications.forEach((a) => {
-      counts[a.status] = (counts[a.status] || 0) + 1;
-    });
-    return APPLICATION_STATUSES.filter((s) => counts[s] > 0).map((s) => ({
-      name: s,
-      count: counts[s],
-      color: STATUS_CONFIG[s]?.color || '#64748B',
-    }));
-  }, [applications]);
-
-  const companyData = useMemo(() => {
-    const counts = {};
-    applications.forEach((a) => {
-      const name = a.companyName || 'Unknown';
-      counts[name] = (counts[name] || 0) + 1;
-    });
-    return Object.entries(counts)
-      .map(([company, count]) => ({ company, count }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 10);
-  }, [applications]);
-
-  const offerSalaryData = useMemo(() => {
-    return metrics.offers
-      .map((o) => ({
-        company: o.companyName,
-        role: o.jobRole,
-        salaryText: o.salary || 'Not specified',
-        numeric: parseSalaryValue(o.salary),
-      }))
-      .filter((o) => o.numeric !== null);
-  }, [metrics.offers]);
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Placement Analytics
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Loading conversion insights and application charts from Supabase Cloud...
+          </p>
+        </div>
+        <CloudLoadingState
+          label="Loading placement analytics from Supabase Cloud..."
+          variant="analytics"
+        />
+      </div>
+    );
+  }
 
   if (applications.length === 0) {
     return (
-      <EmptyState
-        icon={BarChart3}
-        title="No analytics data yet"
-        description="Add your placement applications to unlock conversion rates, monthly activity charts, and offer insights."
-      />
+      <div className="space-y-6">
+        <CloudFallbackBanner
+          moduleName="Analytics (Applications)"
+          source={applicationsSource}
+          error={applicationsError}
+          onRetry={refreshCloudData}
+        />
+        <EmptyState
+          icon={BarChart3}
+          title="No analytics data yet"
+          description="Add your placement applications to unlock conversion rates, monthly activity charts, and offer insights."
+        />
+      </div>
     );
   }
 
@@ -141,6 +101,13 @@ export default function Analytics() {
           Real-time insights derived from your {metrics.total} tracked applications.
         </p>
       </div>
+
+      <CloudFallbackBanner
+        moduleName="Analytics (Applications)"
+        source={applicationsSource}
+        error={applicationsError}
+        onRetry={refreshCloudData}
+      />
 
       {/* KPI Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

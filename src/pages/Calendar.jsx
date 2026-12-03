@@ -14,10 +14,12 @@ import {
 import { usePlaceTrack } from '../context/PlaceTrackContext';
 import { useToast } from '../context/ToastContext';
 import { EVENT_TYPE_CONFIG, EVENT_TYPES } from '../data/constants';
-import { formatDateTime } from '../utils/helpers';
+import { formatDataSourceLabel, formatDateTime, isValidUrl } from '../utils/helpers';
 import Modal from '../components/common/Modal';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import EventFormModal from '../components/calendar/EventFormModal';
+import CloudFallbackBanner from '../components/common/CloudFallbackBanner';
+import CloudLoadingState from '../components/common/CloudLoadingState';
 
 function dateKey(d) {
   const pad = (n) => String(n).padStart(2, '0');
@@ -25,8 +27,25 @@ function dateKey(d) {
 }
 
 export default function Calendar() {
-  const { applications, events, addEvent, updateEvent, deleteEvent } = usePlaceTrack();
+  const {
+    applications,
+    applicationsLoading,
+    applicationsSource,
+    events,
+    eventsLoading,
+    eventsSource,
+    eventsError,
+    addEvent,
+    updateEvent,
+    deleteEvent,
+    refreshCloudData,
+  } = usePlaceTrack();
   const { addToast } = useToast();
+  const isLoading =
+    eventsLoading ||
+    applicationsLoading ||
+    eventsSource === 'switching' ||
+    applicationsSource === 'switching';
 
   const [view, setView] = useState('month');
   const [cursorDate, setCursorDate] = useState(() => new Date());
@@ -164,16 +183,38 @@ export default function Calendar() {
     return `${first.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${last.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
   }, [cursorDate, view, calendarDays]);
 
-  const handleSaveEvent = (data) => {
-    if (editingEvent) {
-      updateEvent(editingEvent.id, data);
-      addToast('Event updated', 'success');
-    } else {
-      addEvent(data);
-      addToast('Event added to calendar', 'success');
+  const handleSaveEvent = async (data) => {
+    try {
+      if (editingEvent) {
+        await updateEvent(editingEvent.id, data);
+        addToast('Event updated', 'success');
+      } else {
+        await addEvent(data);
+        addToast('Event added to calendar', 'success');
+      }
+      setEditingEvent(null);
+    } catch (err) {
+      addToast(err?.message || 'Failed to save calendar event.', 'error');
+      throw err;
     }
-    setEditingEvent(null);
   };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Placement Calendar
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Unified view of interviews, assessments, deadlines, and events •{' '}
+            {formatDataSourceLabel(eventsSource)}
+          </p>
+        </div>
+        <CloudLoadingState label="Syncing calendar events and interviews..." variant="calendar" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -184,7 +225,8 @@ export default function Calendar() {
             Placement Calendar
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Unified view of interviews, assessments, application deadlines, and personal events.
+            Unified view of interviews, assessments, application deadlines, and personal events •{' '}
+            {formatDataSourceLabel(eventsSource)}
           </p>
         </div>
         <button
@@ -200,6 +242,13 @@ export default function Calendar() {
           Add Event
         </button>
       </div>
+
+      <CloudFallbackBanner
+        moduleName="Calendar"
+        source={eventsSource}
+        error={eventsError}
+        onRetry={refreshCloudData}
+      />
 
       {/* Calendar Controls & Legend */}
       <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#172033] p-4 shadow-2xs space-y-3">
@@ -439,7 +488,7 @@ export default function Calendar() {
                 <span>{selectedEvent.location}</span>
               </div>
             )}
-            {selectedEvent.meetingLink && (
+            {selectedEvent.meetingLink && isValidUrl(selectedEvent.meetingLink) && (
               <div className="flex items-center gap-2.5">
                 <CalendarIcon className="w-4 h-4 text-slate-400 shrink-0" />
                 <a
@@ -475,9 +524,13 @@ export default function Calendar() {
       <ConfirmDialog
         isOpen={Boolean(deletingEvent)}
         onClose={() => setDeletingEvent(null)}
-        onConfirm={() => {
-          deleteEvent(deletingEvent.id);
-          addToast('Event deleted', 'info');
+        onConfirm={async () => {
+          try {
+            await deleteEvent(deletingEvent.id);
+            addToast('Event deleted', 'info');
+          } catch (err) {
+            addToast(err?.message || 'Failed to delete calendar event.', 'error');
+          }
         }}
         title="Delete Event"
         message={`Delete "${deletingEvent?.title}" from your calendar?`}

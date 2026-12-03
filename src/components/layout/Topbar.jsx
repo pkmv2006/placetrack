@@ -12,8 +12,11 @@ import {
   Calendar,
   Briefcase,
   Clock,
+  LogOut,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { usePlaceTrack } from '../../context/PlaceTrackContext';
 import { formatDateTime, getCompanyInitials } from '../../utils/helpers';
 import { NAV_ITEMS } from './Sidebar';
@@ -33,6 +36,8 @@ export default function Topbar({ onOpenMobileMenu }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { isDark, toggleTheme } = useTheme();
+  const { user, signOut } = useAuth();
+  const { addToast } = useToast();
   const { profile, applications, events, notifications } = usePlaceTrack();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -285,9 +290,11 @@ export default function Topbar({ onOpenMobileMenu }) {
             <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#172033] shadow-xl overflow-hidden z-50">
               <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
                 <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                  {profile.fullName || 'Student'}
+                  {user?.user_metadata?.full_name || profile.fullName || 'Student'}
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{profile.email}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {user?.email || profile.email}
+                </p>
               </div>
               <div className="p-1.5">
                 <button
@@ -311,6 +318,25 @@ export default function Topbar({ onOpenMobileMenu }) {
                 >
                   <Settings className="w-4 h-4 text-slate-400" />
                   Settings & Backup
+                </button>
+                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setProfileOpen(false);
+                    try {
+                      await signOut();
+                      addToast('Signed out successfully.', 'info');
+                    } catch (err) {
+                      addToast(err?.message || 'Signed out locally.', 'info');
+                    } finally {
+                      navigate('/login', { replace: true });
+                    }
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-sm rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Sign Out
                 </button>
               </div>
             </div>

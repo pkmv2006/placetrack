@@ -27,120 +27,82 @@ import {
 } from 'recharts';
 import { usePlaceTrack } from '../context/PlaceTrackContext';
 import { useTheme } from '../context/ThemeContext';
-import { ACTIVE_STATUSES, APPLICATION_STATUSES, STATUS_CONFIG } from '../data/constants';
-import { formatDate, formatDateTime, getMonthLabel } from '../utils/helpers';
+import { formatDate, formatDateTime, isValidUrl } from '../utils/helpers';
+import {
+  computeDashboardStats,
+  computeMonthlyActivity,
+  computePrepSummary,
+  computeRecentApplications,
+  computeStatusDistribution,
+  computeUpcomingDeadlines,
+  computeUpcomingInterviews,
+} from '../utils/analyticsSelectors';
 import StatCard from '../components/dashboard/StatCard';
 import CompanyAvatar from '../components/common/CompanyAvatar';
 import { StatusBadge } from '../components/common/StatusBadge';
 import EmptyState from '../components/common/EmptyState';
+import CloudFallbackBanner from '../components/common/CloudFallbackBanner';
+import CloudLoadingState from '../components/common/CloudLoadingState';
 
 export default function Dashboard() {
-  const { profile, applications, prepTopics, studySessions } = usePlaceTrack();
+  const {
+    profile,
+    profileSource,
+    profileLoading,
+    profileError,
+    applications,
+    applicationsLoading,
+    applicationsSource,
+    applicationsError,
+    prepTopics,
+    studySessions,
+    mockInterviews,
+    prepLoading,
+    prepSource,
+    prepError,
+    settings,
+    refreshCloudData,
+  } = usePlaceTrack();
   const { isDark } = useTheme();
+  const isLoading =
+    applicationsLoading ||
+    prepLoading ||
+    profileLoading ||
+    applicationsSource === 'switching' ||
+    prepSource === 'switching' ||
+    profileSource === 'switching';
 
-  const stats = useMemo(() => {
-    const total = applications.length;
-    const active = applications.filter((a) => ACTIVE_STATUSES.includes(a.status)).length;
-    const offers = applications.filter((a) => a.status === 'Offer').length;
-    const rejected = applications.filter((a) => a.status === 'Rejected').length;
+  const stats = useMemo(() => computeDashboardStats(applications), [applications]);
 
-    let scheduledInterviews = 0;
-    applications.forEach((app) => {
-      (app.rounds || []).forEach((r) => {
-        if (r.status === 'Scheduled' || r.status === 'Rescheduled') {
-          scheduledInterviews += 1;
-        }
-      });
-    });
+  const activityData = useMemo(() => computeMonthlyActivity(applications), [applications]);
 
-    const successRate = total > 0 ? Math.round((offers / total) * 100) : 0;
-    return { total, active, scheduledInterviews, offers, rejected, successRate };
-  }, [applications]);
+  const statusDistribution = useMemo(() => computeStatusDistribution(applications), [applications]);
 
-  const activityData = useMemo(() => {
-    if (applications.length === 0) return [];
-    const map = new Map();
-    const sorted = [...applications]
-      .filter((a) => a.applicationDate)
-      .sort((a, b) => new Date(a.applicationDate) - new Date(b.applicationDate));
+  const upcomingInterviews = useMemo(
+    () => computeUpcomingInterviews(applications),
+    [applications]
+  );
 
-    sorted.forEach((app) => {
-      const label = getMonthLabel(app.applicationDate);
-      map.set(label, (map.get(label) || 0) + 1);
-    });
+  const recentApplications = useMemo(
+    () => computeRecentApplications(applications),
+    [applications]
+  );
 
-    return Array.from(map.entries()).map(([month, count]) => ({ month, applications: count }));
-  }, [applications]);
+  const upcomingDeadlines = useMemo(
+    () => computeUpcomingDeadlines(applications),
+    [applications]
+  );
 
-  const statusDistribution = useMemo(() => {
-    const counts = {};
-    applications.forEach((app) => {
-      counts[app.status] = (counts[app.status] || 0) + 1;
-    });
-    const total = applications.length || 1;
-    return APPLICATION_STATUSES.filter((s) => counts[s] > 0).map((status) => ({
-      name: status,
-      value: counts[status],
-      percent: Math.round((counts[status] / total) * 100),
-      color: STATUS_CONFIG[status]?.color || '#64748B',
-    }));
-  }, [applications]);
-
-  const upcomingInterviews = useMemo(() => {
-    const now = new Date();
-    const list = [];
-    applications.forEach((app) => {
-      (app.rounds || []).forEach((round) => {
-        if (
-          (round.status === 'Scheduled' || round.status === 'Rescheduled') &&
-          round.dateTime &&
-          new Date(round.dateTime) >= now
-        ) {
-          list.push({
-            id: round.id,
-            appId: app.id,
-            companyName: app.companyName,
-            companyLogo: app.companyLogo,
-            jobRole: app.jobRole,
-            roundName: round.roundName,
-            roundType: round.roundType,
-            dateTime: round.dateTime,
-            mode: round.mode,
-            meetingLink: round.meetingLink,
-          });
-        }
-      });
-    });
-    return list.sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime)).slice(0, 5);
-  }, [applications]);
-
-  const recentApplications = useMemo(() => {
-    return [...applications]
-      .sort((a, b) => new Date(b.applicationDate || 0) - new Date(a.applicationDate || 0))
-      .slice(0, 5);
-  }, [applications]);
-
-  const upcomingDeadlines = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return applications
-      .filter(
-        (app) =>
-          app.deadline &&
-          !['Offer', 'Rejected', 'Withdrawn'].includes(app.status) &&
-          new Date(`${app.deadline}T23:59:59`) >= today
-      )
-      .sort((a, b) => new Date(a.deadline) - new Date(b.deadline))
-      .slice(0, 5);
-  }, [applications]);
-
-  const prepProgress = useMemo(() => {
-    const total = prepTopics.length;
-    const completed = prepTopics.filter((t) => t.completed).length;
-    const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
-    const totalMinutes = studySessions.reduce((sum, s) => sum + (Number(s.durationMinutes) || 0), 0);
-    return { total, completed, percent, totalHours: (totalMinutes / 60).toFixed(1) };
-  }, [prepTopics, studySessions]);
+  const prepProgress = useMemo(
+    () =>
+      computePrepSummary(
+        prepTopics,
+        studySessions,
+        mockInterviews,
+        settings.dailyStudyGoalMinutes
+      ),
+    [prepTopics, studySessions, mockInterviews, settings.dailyStudyGoalMinutes]
+  );
 
   const firstName = profile.fullName?.split(' ')[0] || 'Student';
   const axisColor = isDark ? '#94A3B8' : '#64748B';
@@ -153,6 +115,27 @@ export default function Dashboard() {
     fontSize: '12px',
     boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1)',
   };
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Loading your dashboard...
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+              Syncing your placement pipeline, upcoming interviews, and preparation progress.
+            </p>
+          </div>
+        </div>
+        <CloudLoadingState
+          label="Syncing dashboard statistics and charts from Supabase Cloud..."
+          variant="dashboard"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -183,6 +166,22 @@ export default function Dashboard() {
           </Link>
         </div>
       </div>
+
+      {[
+        { name: 'Profile & Settings', source: profileSource, error: profileError },
+        { name: 'My Applications', source: applicationsSource, error: applicationsError },
+        { name: 'Preparation Tracker', source: prepSource, error: prepError },
+      ]
+        .filter((m) => m.source === 'local' && m.error)
+        .map((m) => (
+          <CloudFallbackBanner
+            key={m.name}
+            moduleName={m.name}
+            source={m.source}
+            error={m.error}
+            onRetry={refreshCloudData}
+          />
+        ))}
 
       {/* 6 Dynamic KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
@@ -386,7 +385,7 @@ export default function Dashboard() {
                       </p>
                     </div>
                   </div>
-                  {item.meetingLink ? (
+                  {item.meetingLink && isValidUrl(item.meetingLink) ? (
                     <a
                       href={item.meetingLink}
                       target="_blank"

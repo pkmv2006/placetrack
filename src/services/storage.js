@@ -94,6 +94,31 @@ export async function getResumeBlob(id) {
   });
 }
 
+export async function getAllResumeBlobs() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(RESUME_STORE, 'readonly');
+    const store = tx.objectStore(RESUME_STORE);
+    const req = store.getAll();
+    req.onsuccess = () => {
+      const records = Array.isArray(req.result) ? req.result : [];
+      resolve(
+        records.map((record) => ({
+          id: record.id,
+          fileName: record.fileName || '',
+          mimeType: record.mimeType || 'application/pdf',
+          size:
+            typeof record.size === 'number'
+              ? record.size
+              : record.data?.byteLength ?? 0,
+          updatedAt: record.updatedAt || '',
+        }))
+      );
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function deleteResumeBlob(id) {
   const db = await openDB();
   return new Promise((resolve, reject) => {

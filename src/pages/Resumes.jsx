@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FileText,
   Upload,
@@ -16,10 +16,21 @@ import { formatDate, formatFileSize, isValidUrl } from '../utils/helpers';
 import { DemoBadge } from '../components/common/StatusBadge';
 import EmptyState from '../components/common/EmptyState';
 import ConfirmDialog from '../components/common/ConfirmDialog';
+import CloudFallbackBanner from '../components/common/CloudFallbackBanner';
 
 export default function Resumes() {
-  const { resumes, applications, profile, updateProfile, addResume, downloadResume, deleteResume } =
-    usePlaceTrack();
+  const {
+    resumes,
+    resumesSource,
+    resumesError,
+    applications,
+    profile,
+    updateProfile,
+    addResume,
+    downloadResume,
+    deleteResume,
+    refreshCloudData,
+  } = usePlaceTrack();
   const { addToast } = useToast();
 
   const [name, setName] = useState('');
@@ -34,6 +45,15 @@ export default function Resumes() {
     githubUrl: profile.githubUrl || '',
     portfolioUrl: profile.portfolioUrl || '',
   });
+  const [savingLinks, setSavingLinks] = useState(false);
+
+  useEffect(() => {
+    setLinksForm({
+      linkedinUrl: profile.linkedinUrl || '',
+      githubUrl: profile.githubUrl || '',
+      portfolioUrl: profile.portfolioUrl || '',
+    });
+  }, [profile]);
 
   const usageMap = useMemo(() => {
     const map = {};
@@ -65,27 +85,36 @@ export default function Resumes() {
       setFile(null);
       const fileInput = document.getElementById('resume-file-input');
       if (fileInput) fileInput.value = '';
-      addToast('Resume saved securely in browser IndexedDB.', 'success');
-    } catch {
-      addToast('Failed to store resume file.', 'error');
+      addToast(
+        resumesSource === 'supabase'
+          ? 'Resume uploaded to private Supabase Storage.'
+          : 'Resume saved securely in browser IndexedDB.',
+        'success'
+      );
+    } catch (err) {
+      addToast(err?.message || 'Failed to store resume file.', 'error');
     } finally {
       setUploading(false);
     }
   };
 
   const handleDownload = async (resume) => {
-    const ok = await downloadResume(resume);
-    if (!ok) {
-      addToast(
-        resume.isSample
-          ? 'This is a sample demo entry without a binary file. Upload your own PDF to test downloads.'
-          : 'Binary file not found in browser IndexedDB (JSON backups only store metadata). Re-upload the file to download.',
-        'info'
-      );
+    try {
+      const ok = await downloadResume(resume);
+      if (!ok) {
+        addToast(
+          resume.isSample
+            ? 'This is a sample demo entry without a binary file. Upload your own PDF to test downloads.'
+            : 'Binary file not found in browser IndexedDB (JSON backups only store metadata). Re-upload the file to download.',
+          'info'
+        );
+      }
+    } catch (err) {
+      addToast(err?.message || 'Failed to download resume.', 'error');
     }
   };
 
-  const handleSaveLinks = (e) => {
+  const handleSaveLinks = async (e) => {
     e.preventDefault();
     if (
       !isValidUrl(linksForm.linkedinUrl) ||
@@ -95,8 +124,15 @@ export default function Resumes() {
       addToast('Please enter valid http(s) URLs.', 'error');
       return;
     }
-    updateProfile(linksForm);
-    addToast('Portfolio and social links updated.', 'success');
+    setSavingLinks(true);
+    try {
+      await updateProfile(linksForm);
+      addToast('Portfolio and social links updated.', 'success');
+    } catch (err) {
+      addToast(err?.message || 'Failed to save portfolio links.', 'error');
+    } finally {
+      setSavingLinks(false);
+    }
   };
 
   const inputCls =
@@ -110,14 +146,30 @@ export default function Resumes() {
             Resume Manager
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Store tailored resume versions in IndexedDB and manage your portfolio & LinkedIn links.
+            {resumesSource === 'supabase'
+              ? 'Store tailored resume versions in Private Supabase Storage and manage your portfolio & LinkedIn links.'
+              : resumesSource === 'switching'
+              ? 'Syncing tailored resume versions with Private Supabase Storage...'
+              : 'Store tailored resume versions in IndexedDB and manage your portfolio & LinkedIn links.'}
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 self-start sm:self-auto">
           <HardDrive className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-          Stored locally in IndexedDB
+          {resumesSource === 'supabase'
+            ? 'Private Supabase Storage'
+            : resumesSource === 'switching'
+            ? 'Syncing with Cloud...'
+            : 'Stored locally in IndexedDB'}
         </span>
       </div>
+
+      <CloudFallbackBanner
+        moduleName="Resume Manager"
+        source={resumesSource}
+        error={resumesError}
+        fallbackStorage="local IndexedDB & LocalStorage"
+        onRetry={refreshCloudData}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Upload New Resume & Links */}
@@ -250,10 +302,11 @@ export default function Resumes() {
               </div>
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-medium border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition-colors"
+                disabled={savingLinks}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-medium border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 disabled:opacity-50 transition-colors"
               >
                 <Check className="w-4 h-4" />
-                Save Links
+                {savingLinks ? 'Saving...' : 'Save Links'}
               </button>
             </form>
           </div>
@@ -265,7 +318,7 @@ export default function Resumes() {
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">
               Stored Resumes ({resumes.length})
             </h3>
-            {linksForm.portfolioUrl && (
+            {linksForm.portfolioUrl && isValidUrl(linksForm.portfolioUrl) && (
               <a
                 href={linksForm.portfolioUrl}
                 target="_blank"
@@ -348,9 +401,13 @@ export default function Resumes() {
       <ConfirmDialog
         isOpen={Boolean(deletingResume)}
         onClose={() => setDeletingResume(null)}
-        onConfirm={() => {
-          deleteResume(deletingResume.id);
-          addToast(`Deleted "${deletingResume.name}"`, 'info');
+        onConfirm={async () => {
+          try {
+            await deleteResume(deletingResume.id);
+            addToast(`Deleted "${deletingResume.name}"`, 'info');
+          } catch (err) {
+            addToast(err?.message || 'Failed to delete resume.', 'error');
+          }
         }}
         title="Delete Resume"
         message={`Are you sure you want to remove "${deletingResume?.name} (${deletingResume?.version})"?`}

@@ -12,27 +12,38 @@ import {
   MapPin,
   Briefcase,
   FileText,
+  Loader2,
 } from 'lucide-react';
 import { usePlaceTrack } from '../context/PlaceTrackContext';
 import { useToast } from '../context/ToastContext';
 import { APPLICATION_STATUSES, WORK_MODES } from '../data/constants';
-import { formatDate } from '../utils/helpers';
+import { formatDataSourceLabel, formatDate } from '../utils/helpers';
 import CompanyAvatar from '../components/common/CompanyAvatar';
 import { DemoBadge, StatusBadge } from '../components/common/StatusBadge';
 import EmptyState from '../components/common/EmptyState';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import ApplicationFormModal from '../components/applications/ApplicationFormModal';
 import ApplicationDetailModal from '../components/applications/ApplicationDetailModal';
+import CloudFallbackBanner from '../components/common/CloudFallbackBanner';
 
 export default function Applications() {
-  const { applications, resumes, addApplication, updateApplication, deleteApplication } =
-    usePlaceTrack();
+  const {
+    applications,
+    applicationsLoading,
+    applicationsSource,
+    applicationsError,
+    resumes,
+    addApplication,
+    updateApplication,
+    deleteApplication,
+    refreshCloudData,
+  } = usePlaceTrack();
   const { addToast } = useToast();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [workModeFilter, setWorkModeFilter] = useState('All');
-  const [sortOrder, setSortOrder] = useState('newest');
+  const [sortBy, setSortBy] = useState('date_desc');
   const [viewMode, setViewMode] = useState('table');
 
   const [formOpen, setFormOpen] = useState(false);
@@ -62,21 +73,35 @@ export default function Applications() {
         return matchesQuery && matchesStatus && matchesMode;
       })
       .sort((a, b) => {
+        if (sortBy === 'company_asc') {
+          return (a.companyName || '').localeCompare(b.companyName || '');
+        }
+        if (sortBy === 'role_asc') {
+          return (a.jobRole || '').localeCompare(b.jobRole || '');
+        }
+        if (sortBy === 'status_asc') {
+          return (a.status || '').localeCompare(b.status || '');
+        }
         const dA = new Date(a.applicationDate || 0).getTime();
         const dB = new Date(b.applicationDate || 0).getTime();
-        return sortOrder === 'newest' ? dB - dA : dA - dB;
+        return sortBy === 'date_asc' ? dA - dB : dB - dA;
       });
-  }, [applications, search, statusFilter, workModeFilter, sortOrder]);
+  }, [applications, search, statusFilter, workModeFilter, sortBy]);
 
-  const handleSave = (formData) => {
-    if (editingApp) {
-      updateApplication(editingApp.id, formData);
-      addToast(`Updated application for ${formData.companyName}`, 'success');
-    } else {
-      addApplication(formData);
-      addToast(`Added ${formData.companyName} to your applications`, 'success');
+  const handleSave = async (formData) => {
+    try {
+      if (editingApp) {
+        await updateApplication(editingApp.id, formData);
+        addToast(`Updated application for ${formData.companyName}`, 'success');
+      } else {
+        await addApplication(formData);
+        addToast(`Added ${formData.companyName} to your applications`, 'success');
+      }
+      setEditingApp(null);
+    } catch (err) {
+      addToast(err?.message || 'Failed to save application.', 'error');
+      throw err;
     }
-    setEditingApp(null);
   };
 
   return (
@@ -88,7 +113,8 @@ export default function Applications() {
             My Applications
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            {applications.length} total tracked • {filteredApps.length} shown
+            {applications.length} total tracked • {filteredApps.length} shown •{' '}
+            {formatDataSourceLabel(applicationsSource)}
           </p>
         </div>
         <button
@@ -103,6 +129,13 @@ export default function Applications() {
           Add Application
         </button>
       </div>
+
+      <CloudFallbackBanner
+        moduleName="My Applications"
+        source={applicationsSource}
+        error={applicationsError}
+        onRetry={refreshCloudData}
+      />
 
       {/* Quick Status Pills */}
       {applications.length > 0 && (
@@ -178,14 +211,21 @@ export default function Applications() {
             ))}
           </select>
 
-          <button
-            type="button"
-            onClick={() => setSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'))}
-            className="inline-flex items-center justify-center gap-2 px-3.5 py-2 text-sm font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            <ArrowUpDown className="w-4 h-4 text-slate-400" />
-            {sortOrder === 'newest' ? 'Newest First' : 'Oldest First'}
-          </button>
+          <div className="inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70">
+            <ArrowUpDown className="w-4 h-4 text-slate-400 shrink-0" />
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              aria-label="Sort applications"
+              className="bg-transparent text-slate-800 dark:text-slate-100 text-sm focus:outline-none"
+            >
+              <option value="date_desc">Date: Newest First</option>
+              <option value="date_asc">Date: Oldest First</option>
+              <option value="company_asc">Company: A → Z</option>
+              <option value="role_asc">Role: A → Z</option>
+              <option value="status_asc">Status: A → Z</option>
+            </select>
+          </div>
         </div>
 
         {/* View Toggle */}
@@ -217,8 +257,13 @@ export default function Applications() {
         </div>
       </div>
 
-      {/* Empty State */}
-      {filteredApps.length === 0 ? (
+      {/* Loading or Empty State */}
+      {applicationsLoading ? (
+        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#172033] p-12 flex flex-col items-center justify-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+          <Loader2 className="w-6 h-6 animate-spin text-indigo-600 dark:text-indigo-400" />
+          <span>Loading your applications...</span>
+        </div>
+      ) : filteredApps.length === 0 ? (
         <EmptyState
           icon={Briefcase}
           title={applications.length === 0 ? 'No applications tracked yet' : 'No matching applications'}
@@ -460,9 +505,13 @@ export default function Applications() {
       <ConfirmDialog
         isOpen={Boolean(deletingApp)}
         onClose={() => setDeletingApp(null)}
-        onConfirm={() => {
-          deleteApplication(deletingApp.id);
-          addToast(`Deleted application for ${deletingApp.companyName}`, 'info');
+        onConfirm={async () => {
+          try {
+            await deleteApplication(deletingApp.id);
+            addToast(`Deleted application for ${deletingApp.companyName}`, 'info');
+          } catch (err) {
+            addToast(err?.message || 'Failed to delete application.', 'error');
+          }
         }}
         title="Delete Application"
         message={`Are you sure you want to delete your application for ${deletingApp?.companyName} (${deletingApp?.jobRole})? All associated interview rounds will also be removed.`}

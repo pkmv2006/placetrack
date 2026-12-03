@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Briefcase,
@@ -14,8 +14,11 @@ import {
   Moon,
   GraduationCap,
   X,
+  LogOut,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { usePlaceTrack } from '../../context/PlaceTrackContext';
 import { getCompanyInitials } from '../../utils/helpers';
 
@@ -32,6 +35,9 @@ export const NAV_ITEMS = [
 
 export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobileOpen }) {
   const { isDark, toggleTheme } = useTheme();
+  const { signOut } = useAuth();
+  const { addToast } = useToast();
+  const navigate = useNavigate();
   const { profile } = usePlaceTrack();
 
   const renderContent = (isMobile = false) => {
@@ -187,6 +193,28 @@ export default function Sidebar({ collapsed, setCollapsed, mobileOpen, setMobile
               </div>
             )}
           </NavLink>
+
+          <button
+            type="button"
+            onClick={async () => {
+              if (isMobile) setMobileOpen(false);
+              try {
+                await signOut();
+                addToast('Signed out successfully.', 'info');
+              } catch (err) {
+                addToast(err?.message || 'Signed out locally.', 'info');
+              } finally {
+                navigate('/login', { replace: true });
+              }
+            }}
+            title={isCompact ? 'Sign Out' : undefined}
+            className={`w-full flex items-center ${
+              isCompact ? 'justify-center px-2' : 'gap-2.5 px-3'
+            } py-2 rounded-xl text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors`}
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!isCompact && <span>Sign Out</span>}
+          </button>
         </div>
       </div>
     );

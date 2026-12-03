@@ -13,7 +13,7 @@ import {
 import Modal from '../common/Modal';
 import CompanyAvatar from '../common/CompanyAvatar';
 import { DemoBadge, RoundStatusBadge, StatusBadge } from '../common/StatusBadge';
-import { formatDate, formatDateTime } from '../../utils/helpers';
+import { formatDate, formatDateTime, isValidUrl } from '../../utils/helpers';
 
 export default function ApplicationDetailModal({ isOpen, onClose, application, onEdit }) {
   if (!application) return null;
@@ -91,7 +91,7 @@ export default function ApplicationDetailModal({ isOpen, onClose, application, o
             <FileText className="w-4 h-4 text-slate-400 shrink-0" />
             <span className="truncate">Resume: {application.resumeVersion || 'None attached'}</span>
           </div>
-          {application.jobUrl && (
+          {application.jobUrl && isValidUrl(application.jobUrl) && (
             <div className="flex items-center gap-2.5">
               <Globe className="w-4 h-4 text-slate-400 shrink-0" />
               <a

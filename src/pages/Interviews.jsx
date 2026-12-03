@@ -15,12 +15,14 @@ import {
 } from 'lucide-react';
 import { usePlaceTrack } from '../context/PlaceTrackContext';
 import { useToast } from '../context/ToastContext';
-import { formatDateTime } from '../utils/helpers';
+import { formatDataSourceLabel, formatDateTime } from '../utils/helpers';
 import CompanyAvatar from '../components/common/CompanyAvatar';
 import { RoundStatusBadge, StatusBadge } from '../components/common/StatusBadge';
 import EmptyState from '../components/common/EmptyState';
 import ConfirmDialog from '../components/common/ConfirmDialog';
 import RoundFormModal from '../components/interviews/RoundFormModal';
+import CloudFallbackBanner from '../components/common/CloudFallbackBanner';
+import CloudLoadingState from '../components/common/CloudLoadingState';
 
 const UPCOMING_STATUSES = ['Scheduled', 'Rescheduled'];
 const COMPLETED_STATUSES = ['Completed', 'Passed', 'Failed', 'Cancelled'];
@@ -31,12 +33,17 @@ export default function Interviews() {
   const navigate = useNavigate();
   const {
     applications,
+    applicationsLoading,
+    applicationsSource,
+    applicationsError,
     addInterviewRound,
     updateInterviewRound,
     deleteInterviewRound,
     reorderInterviewRounds,
+    refreshCloudData,
   } = usePlaceTrack();
   const { addToast } = useToast();
+  const isLoading = applicationsLoading || applicationsSource === 'switching';
 
   const initialAppId = searchParams.get('app') || applications[0]?.id || '';
   const [selectedAppId, setSelectedAppId] = useState(initialAppId);
@@ -76,16 +83,30 @@ export default function Interviews() {
     return { upcoming, pending, completed };
   }, [rounds]);
 
-  const handleSaveRound = (roundData) => {
+  const handleSaveRound = async (roundData) => {
     if (!selectedApp) return;
-    if (editingRound) {
-      updateInterviewRound(selectedApp.id, editingRound.id, roundData);
-      addToast(`Updated round "${roundData.roundName}"`, 'success');
-    } else {
-      addInterviewRound(selectedApp.id, roundData);
-      addToast(`Added round "${roundData.roundName}"`, 'success');
+    try {
+      if (editingRound) {
+        await updateInterviewRound(selectedApp.id, editingRound.id, roundData);
+        addToast(`Updated round "${roundData.roundName}"`, 'success');
+      } else {
+        await addInterviewRound(selectedApp.id, roundData);
+        addToast(`Added round "${roundData.roundName}"`, 'success');
+      }
+      setEditingRound(null);
+    } catch (err) {
+      addToast(err?.message || 'Failed to save interview round.', 'error');
+      throw err;
     }
-    setEditingRound(null);
+  };
+
+  const handleReorder = async (fromIndex, toIndex) => {
+    if (!selectedApp) return;
+    try {
+      await reorderInterviewRounds(selectedApp.id, fromIndex, toIndex);
+    } catch (err) {
+      addToast(err?.message || 'Failed to reorder interview rounds.', 'error');
+    }
   };
 
   const getDotColor = (status) => {
@@ -146,9 +167,7 @@ export default function Interviews() {
                     <button
                       type="button"
                       disabled={round.orderIndex === 0}
-                      onClick={() =>
-                        reorderInterviewRounds(selectedApp.id, round.orderIndex, round.orderIndex - 1)
-                      }
+                      onClick={() => handleReorder(round.orderIndex, round.orderIndex - 1)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
                       title="Move round up"
                       aria-label="Move round up"
@@ -158,9 +177,7 @@ export default function Interviews() {
                     <button
                       type="button"
                       disabled={round.orderIndex === rounds.length - 1}
-                      onClick={() =>
-                        reorderInterviewRounds(selectedApp.id, round.orderIndex, round.orderIndex + 1)
-                      }
+                      onClick={() => handleReorder(round.orderIndex, round.orderIndex + 1)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-colors"
                       title="Move round down"
                       aria-label="Move round down"
@@ -244,15 +261,42 @@ export default function Interviews() {
     );
   };
 
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Interview Tracker
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Flexible, company-specific interview rounds • {formatDataSourceLabel(applicationsSource)}
+          </p>
+        </div>
+        <CloudLoadingState
+          label="Loading interview rounds from Supabase Cloud..."
+          variant="interviews"
+        />
+      </div>
+    );
+  }
+
   if (applications.length === 0) {
     return (
-      <EmptyState
-        icon={MessageSquareCode}
-        title="No applications to track interviews for"
-        description="Add an application in My Applications first, then build its custom interview timeline here."
-        actionLabel="Go to My Applications"
-        onAction={() => navigate('/applications')}
-      />
+      <div className="space-y-6">
+        <CloudFallbackBanner
+          moduleName="Interview Tracker"
+          source={applicationsSource}
+          error={applicationsError}
+          onRetry={refreshCloudData}
+        />
+        <EmptyState
+          icon={MessageSquareCode}
+          title="No applications to track interviews for"
+          description="Add an application in My Applications first, then build its custom interview timeline here."
+          actionLabel="Go to My Applications"
+          onAction={() => navigate('/applications')}
+        />
+      </div>
     );
   }
 
@@ -264,7 +308,8 @@ export default function Interviews() {
             Interview Tracker
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Flexible, company-specific interview rounds — add, reorder, schedule, and record feedback.
+            Flexible, company-specific interview rounds — add, reorder, schedule, and record feedback •{' '}
+            {formatDataSourceLabel(applicationsSource)}
           </p>
         </div>
         {selectedApp && (
@@ -281,6 +326,13 @@ export default function Interviews() {
           </button>
         )}
       </div>
+
+      <CloudFallbackBanner
+        moduleName="Interview Tracker"
+        source={applicationsSource}
+        error={applicationsError}
+        onRetry={refreshCloudData}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Application Selector */}
@@ -403,9 +455,13 @@ export default function Interviews() {
       <ConfirmDialog
         isOpen={Boolean(deletingRound)}
         onClose={() => setDeletingRound(null)}
-        onConfirm={() => {
-          deleteInterviewRound(selectedApp.id, deletingRound.id);
-          addToast(`Removed round "${deletingRound.roundName}"`, 'info');
+        onConfirm={async () => {
+          try {
+            await deleteInterviewRound(selectedApp.id, deletingRound.id);
+            addToast(`Removed round "${deletingRound.roundName}"`, 'info');
+          } catch (err) {
+            addToast(err?.message || 'Failed to delete interview round.', 'error');
+          }
         }}
         title="Delete Interview Round"
         message={`Are you sure you want to delete "${deletingRound?.roundName}" from ${selectedApp?.companyName}?`}

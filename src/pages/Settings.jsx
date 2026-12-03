@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   User,
   Bell,
@@ -19,10 +19,15 @@ import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { getCompanyInitials, isValidUrl } from '../utils/helpers';
 import ConfirmDialog from '../components/common/ConfirmDialog';
+import MigrationSection from '../components/settings/MigrationSection';
+import CloudFallbackBanner from '../components/common/CloudFallbackBanner';
 
 export default function Settings() {
   const {
     profile,
+    profileSource,
+    profileError,
+    applicationsSource,
     settings,
     updateProfile,
     updateSettings,
@@ -30,7 +35,9 @@ export default function Settings() {
     importAllData,
     resetToSampleData,
     clearAllData,
+    refreshCloudData,
   } = usePlaceTrack();
+  const isCloudSession = profileSource === 'supabase' || applicationsSource === 'supabase';
   const { isDark, toggleTheme } = useTheme();
   const { addToast } = useToast();
 
@@ -47,9 +54,25 @@ export default function Settings() {
     skills: profile.skills || [],
   });
   const [skillInput, setSkillInput] = useState('');
+  const [saving, setSaving] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
 
-  const handleProfileSave = (e) => {
+  useEffect(() => {
+    setForm({
+      fullName: profile.fullName || '',
+      email: profile.email || '',
+      college: profile.college || '',
+      degree: profile.degree || '',
+      department: profile.department || '',
+      graduationYear: profile.graduationYear || '',
+      linkedinUrl: profile.linkedinUrl || '',
+      githubUrl: profile.githubUrl || '',
+      portfolioUrl: profile.portfolioUrl || '',
+      skills: profile.skills || [],
+    });
+  }, [profile]);
+
+  const handleProfileSave = async (e) => {
     e.preventDefault();
     if (!form.fullName.trim()) {
       addToast('Full name is required.', 'error');
@@ -63,8 +86,15 @@ export default function Settings() {
       addToast('One or more URLs are invalid. Include http:// or https://.', 'error');
       return;
     }
-    updateProfile(form);
-    addToast('Student profile updated successfully.', 'success');
+    setSaving(true);
+    try {
+      await updateProfile(form);
+      addToast('Student profile updated successfully.', 'success');
+    } catch (err) {
+      addToast(err?.message || 'Failed to update profile.', 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const addSkill = () => {
@@ -117,14 +147,28 @@ export default function Settings() {
     }
   };
 
-  const toggleNotif = (key) => {
-    updateSettings({
-      notifications: {
-        ...settings.notifications,
-        [key]: !settings.notifications?.[key],
-      },
-    });
-    addToast('Notification preference saved.', 'success');
+  const toggleNotif = async (key) => {
+    try {
+      await updateSettings({
+        notifications: {
+          ...settings.notifications,
+          [key]: !settings.notifications?.[key],
+        },
+      });
+      addToast('Notification preference saved.', 'success');
+    } catch (err) {
+      addToast(err?.message || 'Failed to save notification preference.', 'error');
+    }
+  };
+
+  const handleThemeSwitch = async () => {
+    const nextTheme = isDark ? 'light' : 'dark';
+    toggleTheme();
+    try {
+      await updateSettings({ themePreference: nextTheme });
+    } catch (err) {
+      addToast(err?.message || 'Saved locally, but failed to sync theme to cloud.', 'warning');
+    }
   };
 
   const inputCls =
@@ -137,9 +181,21 @@ export default function Settings() {
           Profile & Settings
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Manage your student profile, theme, notifications, and data backups.
+          Manage your student profile, theme, notifications, and data backups •{' '}
+          {profileSource === 'supabase'
+            ? 'Supabase Cloud'
+            : profileSource === 'switching'
+            ? 'Syncing with Cloud...'
+            : 'LocalStorage'}
         </p>
       </div>
+
+      <CloudFallbackBanner
+        moduleName="Profile & Settings"
+        source={profileSource}
+        error={profileError}
+        onRetry={refreshCloudData}
+      />
 
       {/* Profile Header Summary Card */}
       <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#172033] p-5 sm:p-6 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -177,10 +233,11 @@ export default function Settings() {
           </h3>
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors"
+            disabled={saving}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white shadow-xs transition-colors"
           >
             <Save className="w-4 h-4" />
-            Save Profile
+            {saving ? 'Saving...' : 'Save Profile'}
           </button>
         </div>
 
@@ -203,8 +260,10 @@ export default function Settings() {
             <input
               type="email"
               value={form.email}
+              disabled={profileSource === 'supabase'}
+              title={profileSource === 'supabase' ? 'Email is managed by Supabase Auth' : undefined}
               onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
-              className={inputCls}
+              className={`${inputCls} ${profileSource === 'supabase' ? 'opacity-65 cursor-not-allowed' : ''}`}
             />
           </div>
           <div>
@@ -355,7 +414,7 @@ export default function Settings() {
             </div>
             <button
               type="button"
-              onClick={toggleTheme}
+              onClick={handleThemeSwitch}
               className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
             >
               Switch to {isDark ? 'Light' : 'Dark'}
@@ -401,6 +460,9 @@ export default function Settings() {
         </div>
       </div>
 
+      {/* One-Time Safe Cloud Migration */}
+      <MigrationSection />
+
       {/* Data Backup & Restore */}
       <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#172033] p-6 shadow-2xs space-y-4">
         <div>
@@ -408,7 +470,9 @@ export default function Settings() {
             Data Backup, Restore & Reset
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            All data is stored locally in your browser. Export a JSON backup anytime.
+            {isCloudSession
+              ? 'Export your active data as JSON anytime. Local reset and JSON restore actions are disabled while signed into Supabase Cloud to protect cloud state.'
+              : 'All data is stored locally in your browser. Export a JSON backup anytime.'}
           </p>
         </div>
 
@@ -422,16 +486,29 @@ export default function Settings() {
             Export Data (JSON)
           </button>
 
-          <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors">
+          <label
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 transition-colors ${
+              isCloudSession
+                ? 'opacity-50 cursor-not-allowed'
+                : 'hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer'
+            }`}
+          >
             <Upload className="w-4 h-4" />
             Import Backup
-            <input type="file" accept=".json" onChange={handleImport} className="hidden" />
+            <input
+              type="file"
+              accept=".json"
+              disabled={isCloudSession}
+              onChange={handleImport}
+              className="hidden"
+            />
           </label>
 
           <button
             type="button"
+            disabled={isCloudSession}
             onClick={() => setConfirmAction('reset')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
             Reset to Demo Data
@@ -439,8 +516,9 @@ export default function Settings() {
 
           <button
             type="button"
+            disabled={isCloudSession}
             onClick={() => setConfirmAction('clearAll')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             <Trash2 className="w-4 h-4" />
             Clear All Data

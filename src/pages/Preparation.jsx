@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpenCheck,
   CheckSquare,
@@ -8,12 +8,17 @@ import {
   Clock,
   Award,
   Target,
+  Loader2,
 } from 'lucide-react';
 import { usePlaceTrack } from '../context/PlaceTrackContext';
 import { useToast } from '../context/ToastContext';
 import { PREP_CATEGORIES } from '../data/constants';
-import { formatDate, toDateInputValue } from '../utils/helpers';
+import { formatDataSourceLabel, formatDate, toDateInputValue } from '../utils/helpers';
+import { computePrepSummary } from '../utils/analyticsSelectors';
+import { useGuardedSubmit } from '../hooks/useGuardedSubmit';
 import EmptyState from '../components/common/EmptyState';
+import CloudFallbackBanner from '../components/common/CloudFallbackBanner';
+import CloudLoadingState from '../components/common/CloudLoadingState';
 
 const PRIORITY_BADGE = {
   High: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
@@ -26,6 +31,11 @@ export default function Preparation() {
     prepTopics,
     studySessions,
     mockInterviews,
+    prepLoading,
+    prepSource,
+    prepError,
+    profileLoading,
+    profileSource,
     settings,
     updateSettings,
     addPrepTopic,
@@ -35,57 +45,58 @@ export default function Preparation() {
     deleteStudySession,
     addMockInterview,
     deleteMockInterview,
+    refreshCloudData,
   } = usePlaceTrack();
   const { addToast } = useToast();
+  const isLoading =
+    prepLoading ||
+    profileLoading ||
+    prepSource === 'switching' ||
+    profileSource === 'switching';
+
+  const topicSubmit = useGuardedSubmit({ fallbackError: 'Failed to add topic.' });
+  const sessionSubmit = useGuardedSubmit({ fallbackError: 'Failed to log study session.' });
+  const mockSubmit = useGuardedSubmit({ fallbackError: 'Failed to record mock interview.' });
+  const goalSubmit = useGuardedSubmit({ fallbackError: 'Failed to update daily study goal.' });
 
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [newTopicTitle, setNewTopicTitle] = useState('');
   const [newTopicCategory, setNewTopicCategory] = useState(PREP_CATEGORIES[0]);
   const [newTopicPriority, setNewTopicPriority] = useState('High');
 
-  const [sessionForm, setSessionForm] = useState({
+  const [sessionForm, setSessionForm] = useState(() => ({
     category: PREP_CATEGORIES[0],
     topic: '',
     durationMinutes: 60,
     date: toDateInputValue(new Date()),
     notes: '',
-  });
+  }));
 
-  const [mockForm, setMockForm] = useState({
+  const [mockForm, setMockForm] = useState(() => ({
     title: '',
     date: toDateInputValue(new Date()),
     score: 80,
     maxScore: 100,
     interviewer: '',
     feedback: '',
-  });
+  }));
 
   const [goalInput, setGoalInput] = useState(settings.dailyStudyGoalMinutes || 120);
 
-  const overallStats = useMemo(() => {
-    const total = prepTopics.length;
-    const completed = prepTopics.filter((t) => t.completed).length;
-    const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  useEffect(() => {
+    setGoalInput(settings.dailyStudyGoalMinutes || 120);
+  }, [settings.dailyStudyGoalMinutes]);
 
-    const todayStr = toDateInputValue(new Date());
-    const todayMinutes = studySessions
-      .filter((s) => s.date === todayStr)
-      .reduce((sum, s) => sum + (Number(s.durationMinutes) || 0), 0);
-    const goal = Number(settings.dailyStudyGoalMinutes) || 120;
-    const goalPercent = Math.min(100, Math.round((todayMinutes / goal) * 100));
-
-    const avgMock =
-      mockInterviews.length > 0
-        ? Math.round(
-            mockInterviews.reduce(
-              (sum, m) => sum + ((Number(m.score) || 0) / (Number(m.maxScore) || 100)) * 100,
-              0
-            ) / mockInterviews.length
-          )
-        : 0;
-
-    return { total, completed, percent, todayMinutes, goal, goalPercent, avgMock };
-  }, [prepTopics, studySessions, mockInterviews, settings.dailyStudyGoalMinutes]);
+  const overallStats = useMemo(
+    () =>
+      computePrepSummary(
+        prepTopics,
+        studySessions,
+        mockInterviews,
+        settings.dailyStudyGoalMinutes
+      ),
+    [prepTopics, studySessions, mockInterviews, settings.dailyStudyGoalMinutes]
+  );
 
   const categoryProgress = useMemo(() => {
     return PREP_CATEGORIES.map((cat) => {
@@ -101,54 +112,116 @@ export default function Preparation() {
     return prepTopics.filter((t) => t.category === selectedCategory);
   }, [prepTopics, selectedCategory]);
 
-  const handleAddTopic = (e) => {
+  const handleAddTopic = async (e) => {
     e.preventDefault();
+    if (topicSubmit.isSubmitting) return;
     if (!newTopicTitle.trim()) {
       addToast('Please enter a topic title.', 'error');
       return;
     }
-    addPrepTopic({
-      title: newTopicTitle.trim(),
-      category: newTopicCategory,
-      priority: newTopicPriority,
-      notes: '',
-    });
-    setNewTopicTitle('');
-    addToast('Preparation topic added', 'success');
+    await topicSubmit.run(
+      () =>
+        addPrepTopic({
+          title: newTopicTitle.trim(),
+          category: newTopicCategory,
+          priority: newTopicPriority,
+          notes: '',
+        }),
+      {
+        onSuccess: () => {
+          setNewTopicTitle('');
+          addToast('Preparation topic added', 'success');
+        },
+        onError: (msg) => addToast(msg, 'error'),
+      }
+    );
   };
 
-  const handleAddSession = (e) => {
+  const handleAddSession = async (e) => {
     e.preventDefault();
+    if (sessionSubmit.isSubmitting) return;
     if (!sessionForm.topic.trim()) {
       addToast('Please enter what you studied.', 'error');
       return;
     }
-    addStudySession({
-      ...sessionForm,
-      durationMinutes: Number(sessionForm.durationMinutes) || 30,
-    });
-    setSessionForm((prev) => ({ ...prev, topic: '', notes: '' }));
-    addToast('Study session logged', 'success');
+    const mins = Number(sessionForm.durationMinutes);
+    if (!Number.isFinite(mins) || mins <= 0) {
+      addToast('Study duration must be greater than 0 minutes.', 'error');
+      return;
+    }
+    await sessionSubmit.run(
+      () =>
+        addStudySession({
+          ...sessionForm,
+          durationMinutes: Math.round(mins),
+        }),
+      {
+        onSuccess: () => {
+          setSessionForm((prev) => ({ ...prev, topic: '', notes: '' }));
+          addToast('Study session logged', 'success');
+        },
+        onError: (msg) => addToast(msg, 'error'),
+      }
+    );
   };
 
-  const handleAddMock = (e) => {
+  const handleAddMock = async (e) => {
     e.preventDefault();
+    if (mockSubmit.isSubmitting) return;
     if (!mockForm.title.trim()) {
       addToast('Please enter a mock interview title.', 'error');
       return;
     }
-    addMockInterview({
-      ...mockForm,
-      category: 'Mock Interviews',
-      score: Number(mockForm.score) || 0,
-      maxScore: Number(mockForm.maxScore) || 100,
-    });
-    setMockForm((prev) => ({ ...prev, title: '', interviewer: '', feedback: '' }));
-    addToast('Mock interview score recorded', 'success');
+    const score = Number(mockForm.score);
+    const maxScore = Number(mockForm.maxScore);
+    if (!Number.isFinite(score) || score < 0 || !Number.isFinite(maxScore) || maxScore <= 0) {
+      addToast('Please enter valid score and max score values.', 'error');
+      return;
+    }
+    if (score > maxScore) {
+      addToast('Score cannot exceed max score.', 'error');
+      return;
+    }
+    await mockSubmit.run(
+      () =>
+        addMockInterview({
+          ...mockForm,
+          category: 'Mock Interviews',
+          score,
+          maxScore,
+        }),
+      {
+        onSuccess: () => {
+          setMockForm((prev) => ({ ...prev, title: '', interviewer: '', feedback: '' }));
+          addToast('Mock interview score recorded', 'success');
+        },
+        onError: (msg) => addToast(msg, 'error'),
+      }
+    );
   };
 
   const inputCls =
     'w-full px-3.5 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40';
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Preparation Tracker
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Master core CS subjects, track daily study goals, and log mock interview performance •{' '}
+            {formatDataSourceLabel(prepSource)}
+          </p>
+        </div>
+        <CloudLoadingState
+          label="Loading preparation topics, study sessions, and goals..."
+          variant="preparation"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -157,9 +230,17 @@ export default function Preparation() {
           Preparation Tracker
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Master core CS subjects, track daily study goals, and log mock interview performance.
+          Master core CS subjects, track daily study goals, and log mock interview performance •{' '}
+          {formatDataSourceLabel(prepSource)}
         </p>
       </div>
+
+      <CloudFallbackBanner
+        moduleName="Preparation Tracker"
+        source={prepSource}
+        error={prepError}
+        onRetry={refreshCloudData}
+      />
 
       {/* Top Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -212,15 +293,33 @@ export default function Preparation() {
             />
             <button
               type="button"
-              onClick={() => {
-                updateSettings({ dailyStudyGoalMinutes: Number(goalInput) || 120 });
-                addToast('Daily study goal updated', 'success');
+              disabled={goalSubmit.isSubmitting}
+              onClick={async () => {
+                if (goalSubmit.isSubmitting) return;
+                const parsedGoal = Number(goalInput);
+                if (!Number.isFinite(parsedGoal) || parsedGoal < 1) {
+                  addToast('Daily study goal must be at least 1 minute.', 'error');
+                  return;
+                }
+                await goalSubmit.run(
+                  async () => await updateSettings({ dailyStudyGoalMinutes: Math.round(parsedGoal) }),
+                  {
+                    onSuccess: () => addToast('Daily study goal updated', 'success'),
+                    onError: (msg) => addToast(msg, 'error'),
+                  }
+                );
               }}
-              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50 disabled:pointer-events-none"
             >
-              Update Goal (min/day)
+              {goalSubmit.isSubmitting && <Loader2 className="w-3 h-3 animate-spin" />}
+              {goalSubmit.isSubmitting ? 'Saving...' : 'Update Goal (min/day)'}
             </button>
           </div>
+          {goalSubmit.submitError && (
+            <p role="alert" className="text-[11px] text-rose-600 dark:text-rose-400 mt-1.5">
+              {goalSubmit.submitError}
+            </p>
+          )}
         </div>
 
         <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#172033] p-5 shadow-2xs">
@@ -334,12 +433,22 @@ export default function Preparation() {
           </select>
           <button
             type="submit"
-            className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors"
+            disabled={topicSubmit.isSubmitting}
+            className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:pointer-events-none text-white shadow-xs transition-colors"
           >
-            <Plus className="w-4 h-4" />
-            Add
+            {topicSubmit.isSubmitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Plus className="w-4 h-4" />
+            )}
+            {topicSubmit.isSubmitting ? 'Saving...' : 'Add'}
           </button>
         </form>
+        {topicSubmit.submitError && (
+          <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+            {topicSubmit.submitError}
+          </p>
+        )}
 
         {filteredTopics.length === 0 ? (
           <EmptyState
@@ -356,7 +465,13 @@ export default function Preparation() {
               >
                 <button
                   type="button"
-                  onClick={() => togglePrepTopic(topic.id)}
+                  onClick={async () => {
+                    try {
+                      await togglePrepTopic(topic.id);
+                    } catch (err) {
+                      addToast(err?.message || 'Failed to update topic.', 'error');
+                    }
+                  }}
                   className="flex items-start gap-3 text-left flex-1 min-w-0"
                 >
                   {topic.completed ? (
@@ -389,9 +504,13 @@ export default function Preparation() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      deletePrepTopic(topic.id);
-                      addToast('Topic removed', 'info');
+                    onClick={async () => {
+                      try {
+                        await deletePrepTopic(topic.id);
+                        addToast('Topic removed', 'info');
+                      } catch (err) {
+                        addToast(err?.message || 'Failed to delete topic.', 'error');
+                      }
                     }}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
                     aria-label="Delete topic"
@@ -456,10 +575,17 @@ export default function Preparation() {
             </div>
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors"
+              disabled={sessionSubmit.isSubmitting}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:pointer-events-none text-white shadow-xs transition-colors"
             >
-              Log Study Session
+              {sessionSubmit.isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {sessionSubmit.isSubmitting ? 'Saving...' : 'Log Study Session'}
             </button>
+            {sessionSubmit.submitError && (
+              <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                {sessionSubmit.submitError}
+              </p>
+            )}
           </form>
 
           <div className="space-y-2 max-h-64 overflow-y-auto">
@@ -476,7 +602,14 @@ export default function Preparation() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => deleteStudySession(s.id)}
+                  onClick={async () => {
+                    try {
+                      await deleteStudySession(s.id);
+                      addToast('Study session removed', 'info');
+                    } catch (err) {
+                      addToast(err?.message || 'Failed to delete study session.', 'error');
+                    }
+                  }}
                   className="p-1 text-slate-400 hover:text-rose-500 transition-colors"
                   aria-label="Delete session"
                 >
@@ -535,10 +668,17 @@ export default function Preparation() {
             />
             <button
               type="submit"
-              className="w-full py-2.5 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors"
+              disabled={mockSubmit.isSubmitting}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:pointer-events-none text-white shadow-xs transition-colors"
             >
-              Record Mock Score
+              {mockSubmit.isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {mockSubmit.isSubmitting ? 'Saving...' : 'Record Mock Score'}
             </button>
+            {mockSubmit.submitError && (
+              <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                {mockSubmit.submitError}
+              </p>
+            )}
           </form>
 
           <div className="space-y-2 max-h-64 overflow-y-auto">
@@ -562,7 +702,14 @@ export default function Preparation() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => deleteMockInterview(m.id)}
+                  onClick={async () => {
+                    try {
+                      await deleteMockInterview(m.id);
+                      addToast('Mock interview removed', 'info');
+                    } catch (err) {
+                      addToast(err?.message || 'Failed to delete mock interview.', 'error');
+                    }
+                  }}
                   className="p-1 text-slate-400 hover:text-rose-500 transition-colors"
                   aria-label="Delete mock interview"
                 >

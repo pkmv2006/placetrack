@@ -30,10 +30,26 @@ export function getCompanyColorClass(name = '') {
   return AVATAR_PALETTES[Math.abs(hash) % AVATAR_PALETTES.length];
 }
 
+export function parseSafeDate(dateStr) {
+  if (!dateStr) return null;
+  if (dateStr instanceof Date) {
+    return Number.isNaN(dateStr.getTime()) ? null : dateStr;
+  }
+  const str = String(dateStr).trim();
+  const dateOnlyMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnlyMatch) {
+    const [, y, m, d] = dateOnlyMatch;
+    const localDate = new Date(Number(y), Number(m) - 1, Number(d));
+    return Number.isNaN(localDate.getTime()) ? null : localDate;
+  }
+  const d = new Date(str);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function formatDate(dateStr) {
   if (!dateStr) return '—';
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return dateStr;
+  const d = parseSafeDate(dateStr);
+  if (!d) return dateStr;
   return d.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -96,8 +112,14 @@ export function isValidUrl(value) {
 }
 
 export function getMonthLabel(dateStr) {
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return 'Unknown';
+  const d = parseSafeDate(dateStr);
+  if (!d) return 'Unknown';
   return d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+}
+
+export function formatDataSourceLabel(source) {
+  if (source === 'supabase') return 'Supabase Cloud';
+  if (source === 'switching') return 'Syncing with Cloud...';
+  return 'LocalStorage';
 }
 

@@ -6,6 +6,7 @@ import Topbar from './Topbar';
 import { usePlaceTrack } from '../../context/PlaceTrackContext';
 import { useToast } from '../../context/ToastContext';
 import ConfirmDialog from '../common/ConfirmDialog';
+import SupabaseDevStatus from '../common/SupabaseDevStatus';
 
 export default function AppLayout() {
   const [collapsed, setCollapsed] = useState(false);
@@ -48,6 +49,8 @@ export default function AppLayout() {
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
           <Outlet />
         </main>
+
+        <SupabaseDevStatus />
       </div>
 
       <ConfirmDialog

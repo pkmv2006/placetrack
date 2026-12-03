@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import Modal from '../common/Modal';
 import { EVENT_TYPES } from '../../data/constants';
 import { toDateTimeInputValue } from '../../utils/helpers';
+import { useGuardedSubmit } from '../../hooks/useGuardedSubmit';
 
 const INITIAL_EVENT = {
   title: '',
@@ -14,9 +16,13 @@ const INITIAL_EVENT = {
 export default function EventFormModal({ isOpen, onClose, onSave, initialData = null, defaultDate = '' }) {
   const [form, setForm] = useState(INITIAL_EVENT);
   const [errors, setErrors] = useState({});
+  const { isSubmitting, submitError, clearError, reset, run } = useGuardedSubmit({
+    fallbackError: 'Failed to save calendar event.',
+  });
 
   useEffect(() => {
     if (isOpen) {
+      reset();
       if (initialData) {
         setForm({
           ...INITIAL_EVENT,
@@ -31,15 +37,17 @@ export default function EventFormModal({ isOpen, onClose, onSave, initialData = 
       }
       setErrors({});
     }
-  }, [isOpen, initialData, defaultDate]);
+  }, [isOpen, initialData, defaultDate, reset]);
 
   const handleChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
     if (errors[field]) setErrors((prev) => ({ ...prev, [field]: '' }));
+    if (submitError) clearError();
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const nextErrors = {};
     if (!form.title.trim()) nextErrors.title = 'Event title is required.';
     if (!form.dateTime) nextErrors.dateTime = 'Date and time are required.';
@@ -47,11 +55,16 @@ export default function EventFormModal({ isOpen, onClose, onSave, initialData = 
       setErrors(nextErrors);
       return;
     }
-    onSave({
-      ...form,
-      dateTime: new Date(form.dateTime).toISOString(),
-    });
-    onClose();
+    await run(
+      () =>
+        onSave({
+          ...form,
+          dateTime: new Date(form.dateTime).toISOString(),
+        }),
+      {
+        onSuccess: () => onClose(),
+      }
+    );
   };
 
   const inputCls =
@@ -61,6 +74,7 @@ export default function EventFormModal({ isOpen, onClose, onSave, initialData = 
     <Modal
       isOpen={isOpen}
       onClose={onClose}
+      disableClose={isSubmitting}
       title={initialData ? 'Edit Placement Event' : 'Add Placement Event'}
       subtitle="Schedule mock interviews, career fairs, study blocks, or reminders."
       size="md"
@@ -68,22 +82,34 @@ export default function EventFormModal({ isOpen, onClose, onSave, initialData = 
         <>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="px-4 py-2 text-sm font-medium rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:pointer-events-none transition-colors"
           >
             Cancel
           </button>
           <button
             type="submit"
             form="event-form"
-            className="px-5 py-2 text-sm font-medium rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors"
+            disabled={isSubmitting}
+            className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:pointer-events-none text-white shadow-xs transition-colors"
           >
-            {initialData ? 'Save Event' : 'Create Event'}
+            {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+            {isSubmitting ? 'Saving...' : initialData ? 'Save Event' : 'Create Event'}
           </button>
         </>
       }
     >
       <form id="event-form" onSubmit={handleSubmit} className="space-y-4">
+        {submitError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 p-3 flex items-start gap-2.5 text-xs text-rose-700 dark:text-rose-200"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{submitError}</span>
+          </div>
+        )}
         <div>
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
             Event Title *
